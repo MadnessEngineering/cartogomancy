@@ -149,6 +149,7 @@ let targetPath = args[0] || '.';
 let outputFile = null;
 let includePatterns = ['src', 'lib', 'components', 'pages', 'utils', 'hooks', 'services', 'server', 'client', 'shared', 'app', 'api'];
 let excludePatterns = ['node_modules', 'dist', 'build', '.git', 'coverage', 'test', '__tests__'];
+let includeExplicit = false;  // false = auto-discover the universe, see gitTrackedSources()
 
 // Analyzer flags
 let skipGit = args.includes('--no-git');
@@ -166,6 +167,7 @@ for (let i = 1; i < args.length; i++) {
         i++;
     } else if (args[i] === '--include' && args[i + 1]) {
         includePatterns = args[i + 1].split(',');
+        includeExplicit = true;
         i++;
     } else if (args[i] === '--exclude' && args[i + 1]) {
         excludePatterns = args[i + 1].split(',');
@@ -223,6 +225,36 @@ function cleanupTemp(tempDir) {
 /**
  * 📁 Find all source files
  */
+const SOURCE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py'];
+
+/**
+ * 🗺️ What is there to scan?
+ *
+ * Asking git beats maintaining a list of directory names. Tracked files are by
+ * definition the source: .gitignore has already removed node_modules, build
+ * output and local junk, and --recurse-submodules pulls in submodules that a
+ * hand-written --include forgets. SwarmDesk sat outside the code city for five
+ * months precisely because a list like that went stale.
+ *
+ * Returns null when this is not a git repo (a tarball, a temp clone without
+ * history), and the caller falls back to walking the tree.
+ */
+function gitTrackedSources(dir, excludes) {
+    let out;
+    try {
+        out = execSync('git ls-files --recurse-submodules', {
+            cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore']
+        });
+    } catch (err) {
+        return null;  // not a repo, or git is unavailable
+    }
+
+    return out.split('\n')
+        .map(line => line.trim())
+        .filter(rel => rel && SOURCE_EXTENSIONS.includes(path.extname(rel)))
+        .filter(rel => !excludes.some(pattern => rel.includes(pattern)));
+}
+
 function findSourceFiles(dir, includes, excludes) {
     const files = [];
 
@@ -579,7 +611,7 @@ function analyzeFile(filePath, projectRoot, analyzers = {}) {
  * Never fatal: a missing python3, a missing analyzer, or a parse failure logs
  * and returns nothing. A JS project must not start failing for want of Python.
  */
-function runPythonAnalyzer(projectPath, includePatterns, excludePatterns) {
+function runPythonAnalyzer(projectPath, includePatterns, excludePatterns, trackedPy) {
     const analyzerPath = path.join(__dirname, 'python_analyzer.py');
     if (!fs.existsSync(analyzerPath)) {
         console.log('⬜ python analyzer not found, skipping Python pass');
@@ -603,6 +635,9 @@ function runPythonAnalyzer(projectPath, includePatterns, excludePatterns) {
 
     const keep = (data.classes || []).filter(c => {
         const rel = c.filePath || '';
+        // In auto mode the git-tracked set IS the scope, so both analyzers see
+        // exactly the same universe and cannot disagree about what counts.
+        if (trackedPy) return trackedPy.has(rel);
         if (excludePatterns.some(pattern => rel.includes(pattern))) return false;
         return includePatterns.length === 0 || includePatterns.some(pattern => rel.startsWith(pattern));
     });
@@ -629,9 +664,27 @@ function generateUML(projectPath, projectName) {
         analyzers.gitAnalyzer = new GitAnalyzer({ projectRoot: projectPath });
     }
 
-    // Find all source files
-    const files = findSourceFiles(projectPath, includePatterns, excludePatterns);
-    console.log(`📄 Found ${files.length} source files`);
+    // Decide what to scan. Auto unless the caller named directories explicitly.
+    let tracked = null;   // repo-relative paths, the shared universe for BOTH analyzers
+    let files;            // absolute paths of JS-family files for the TS analyzer
+
+    if (!includeExplicit) {
+        tracked = gitTrackedSources(projectPath, excludePatterns);
+    }
+
+    if (tracked) {
+        files = tracked
+            .filter(rel => ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'].includes(path.extname(rel)))
+            .map(rel => path.join(projectPath, rel));
+        const dirs = [...new Set(tracked.map(rel => rel.includes('/') ? rel.split('/')[0] : '(root)'))].sort();
+        const pyCount = tracked.length - files.length;
+        console.log(`🗺️  Auto scope: ${tracked.length} tracked source files across ${dirs.slice(0, 8).join(', ')}`
+            + `${dirs.length > 8 ? ` +${dirs.length - 8} more` : ''}`);
+        console.log(`   ${files.length} js/ts · ${pyCount} python   [--include to override]`);
+    } else {
+        files = findSourceFiles(projectPath, includePatterns, excludePatterns);
+        console.log(`📄 Found ${files.length} source files`);
+    }
 
     // Analyze each file
     const classes = [];
@@ -741,8 +794,10 @@ function generateUML(projectPath, projectName) {
     // Python pass — merged before the analysis sections so the summaries see the
     // whole codebase, not just its JavaScript half.
     const languages = [projectLanguage];
-    if (!skipPython) {
-        const py = runPythonAnalyzer(projectPath, includePatterns, excludePatterns);
+    const pyTracked = tracked && tracked.filter(rel => path.extname(rel) === '.py');
+    if (!skipPython && (!tracked || pyTracked.length)) {
+        const py = runPythonAnalyzer(projectPath, includePatterns, excludePatterns,
+            tracked ? new Set(pyTracked) : null);
         const pyClasses = (py && py.classes) || [];
         if (pyClasses.length) {
             // Guard only against a file the JS pass already claimed. Do NOT dedupe

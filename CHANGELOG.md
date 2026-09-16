@@ -5,6 +5,25 @@ All notable changes to @madnessengineering/cartogomancy will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-09-16
+
+### Added
+- 🗺️ **`cartogomancy .` just works** - no `--include`, no knowing which analyzer
+  handles which language. The scannable universe is discovered from
+  `git ls-files --recurse-submodules`: submodules come along automatically and
+  `.gitignore` does the excluding, so the scope cannot go stale the way a
+  hand-written directory list does.
+  - Both analyzers share that one tracked set, so they cannot disagree on scope.
+  - The python pass is skipped entirely when the universe holds no `.py`.
+  - Prints what it decided — file count, directories, per-language split.
+  - Not a git repo? Falls back to the previous recursive walk. Explicit
+    `--include` behaves exactly as before.
+
+### Changed
+- Default scope on Inventorium went from 357 files (the old include list caught
+  `src` only) to 558 — 595 classes vs 523, finding `Alloydesk/`, the root-level
+  configs, and `backend/` without being told.
+
 ## [0.5.0] - 2026-09-16
 
 ### Added
