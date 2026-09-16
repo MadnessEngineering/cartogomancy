@@ -5,6 +5,22 @@ All notable changes to @madnessengineering/cartogomancy will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-09-16
+
+### Added
+- 🐍 **Python is a first-class language** - `python_analyzer.py` is now wired into
+  the main CLI instead of being a hand-run sidecar. A mixed repo produces ONE
+  document; `project.languages` records which analyzers contributed.
+  - Runs once at the project root, so `filePath` stays root-relative — that is
+    what joins a todo's `metadata.files` to a building in the 3D city.
+  - `--include` / `--exclude` are applied to its results by the same rule the JS
+    walker uses (exclude if the path contains the pattern, include if it starts
+    with one), so both halves of a polyglot scan obey one set of rules.
+  - `--no-python` skips the pass. A missing `python3` or analyzer is logged and
+    the JS scan continues — a JavaScript project never fails for want of Python.
+  - Verified on Omnispindle (81 .py files): 376 entries with the default
+    excludes, 563 when tests are allowed, matching the standalone analyzer.
+
 ## [0.2.0] - 2025-01-01
 
 ### Added

@@ -19,7 +19,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
+const os = require('os');
 const { parse: parseComments } = require('comment-parser');
 const ts = require('typescript');
 
@@ -47,6 +48,7 @@ USAGE:
 
 OPTIONS:
   --output <file>         Output JSON file path
+  --no-python             Skip the Python pass (python_analyzer.py)
   --upload                Upload to SwarmDesk account (requires login)
   --include <patterns>    Comma-separated directories to include
   --exclude <patterns>    Comma-separated patterns to exclude
@@ -153,6 +155,7 @@ let skipGit = args.includes('--no-git');
 let skipImports = args.includes('--no-imports');
 let skipRedundancy = args.includes('--no-redundancy');
 let skipMadTinker = args.includes('--no-mad-tinker');
+let skipPython = args.includes('--no-python');
 let wildness = 5;
 let coveragePath = null;
 
@@ -559,6 +562,53 @@ function analyzeFile(filePath, projectRoot, analyzers = {}) {
 /**
  * 🏗️ Generate UML data structure (Enhanced with modular analyzers)
  */
+/**
+ * 🐍 Python pass — the same schema, a different grammar.
+ *
+ * `python_analyzer.py` has always spoken v7.0; nothing ever called it, so every
+ * Python repo looked empty. It runs ONCE at the project root, never per
+ * include-dir: it reports `filePath` relative to the path it is given, and
+ * root-relative paths are what join a todo's `metadata.files` to a building.
+ *
+ * include/exclude are applied to its RESULTS, by the same rule the JS walker
+ * uses (exclude if the path contains the pattern, include if it starts with
+ * one). Pre-pruning directory names instead looked tempting and was wrong: the
+ * analyzer filters names at every depth, so excluding a root `utils` also
+ * killed `src/utils` — it cut 568 entries to 72.
+ *
+ * Never fatal: a missing python3, a missing analyzer, or a parse failure logs
+ * and returns nothing. A JS project must not start failing for want of Python.
+ */
+function runPythonAnalyzer(projectPath, includePatterns, excludePatterns) {
+    const analyzerPath = path.join(__dirname, 'python_analyzer.py');
+    if (!fs.existsSync(analyzerPath)) {
+        console.log('⬜ python analyzer not found, skipping Python pass');
+        return null;
+    }
+
+    const tmp = path.join(os.tmpdir(), `cartogomancy-py-${Date.now()}.json`);
+    let data;
+    try {
+        execFileSync('python3', [analyzerPath, projectPath, '--output', tmp,
+            '--exclude', excludePatterns.join(',')],
+            { stdio: ['ignore', 'ignore', 'pipe'], timeout: 600000 });
+        data = JSON.parse(fs.readFileSync(tmp, 'utf8'));
+    } catch (err) {
+        const why = err.code === 'ENOENT' ? 'python3 not on PATH' : (err.message || '').split('\n')[0];
+        console.log(`⬜ Python pass skipped: ${why}`);
+        return null;
+    } finally {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch (e) { /* nothing to clean */ }
+    }
+
+    const keep = (data.classes || []).filter(c => {
+        const rel = c.filePath || '';
+        if (excludePatterns.some(pattern => rel.includes(pattern))) return false;
+        return includePatterns.length === 0 || includePatterns.some(pattern => rel.startsWith(pattern));
+    });
+    return { ...data, classes: keep };
+}
+
 function generateUML(projectPath, projectName) {
     console.log(`🔍 Analyzing project: ${projectPath}`);
     console.log(`📦 Include patterns: ${includePatterns.join(', ')}`);
@@ -688,6 +738,38 @@ function generateUML(projectPath, projectName) {
         }
     }
 
+    // Python pass — merged before the analysis sections so the summaries see the
+    // whole codebase, not just its JavaScript half.
+    const languages = [projectLanguage];
+    if (!skipPython) {
+        const py = runPythonAnalyzer(projectPath, includePatterns, excludePatterns);
+        const pyClasses = (py && py.classes) || [];
+        if (pyClasses.length) {
+            // Guard only against a file the JS pass already claimed. Do NOT dedupe
+            // python entries by filePath: the analyzer emits one per module AND one
+            // per class/function, so keying on the path collapsed 568 entries to 47.
+            const jsFiles = new Set(classes.map(c => c.filePath));
+            let added = 0;
+            for (const c of pyClasses) {
+                if (jsFiles.has(c.filePath)) continue;
+                classes.push(c);
+                added++;
+                const pkgPath = c.package || 'root';
+                if (!packages.has(pkgPath)) {
+                    packages.set(pkgPath, {
+                        id: `package_${Math.random().toString(36).substring(2, 9)}`,
+                        name: pkgPath.split('/').pop() || 'root',
+                        path: pkgPath,
+                        classes: []
+                    });
+                }
+                packages.get(pkgPath).classes.push(c.id);
+            }
+            languages.push('python');
+            console.log(`🐍 Python pass: ${added} entries merged`);
+        }
+    }
+
     // Build base UML structure
     let umlData = {
         version: '7.0',
@@ -695,7 +777,8 @@ function generateUML(projectPath, projectName) {
         project: {
             name: projectName,
             description: projectDescription,
-            language: projectLanguage
+            language: languages.length > 1 ? languages.join('+') : projectLanguage,
+            languages
         },
         packages: Array.from(packages.values()),
         classes
