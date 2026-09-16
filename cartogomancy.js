@@ -225,6 +225,11 @@ function cleanupTemp(tempDir) {
 /**
  * 📁 Find all source files
  */
+/** JS-analyzed classes only: python entries bring their own importUsage. */
+function umlClasses(classes) {
+    return classes.filter(c => path.extname(c.filePath || '') !== '.py');
+}
+
 const SOURCE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.py'];
 
 /**
@@ -838,6 +843,26 @@ function generateUML(projectPath, projectName) {
         packages: Array.from(packages.values()),
         classes
     };
+
+    // Per-building metrics the city colours by. Each is derived, not new data —
+    // but a viewer should not have to join three sections to ask "what should I
+    // look at?", and a metric nobody can select may as well not exist.
+    if (analyzers.importAnalyzer) {
+        const graph = analyzers.importAnalyzer.buildImportGraph(projectPath);
+        for (const c of umlClasses(classes)) {
+            const abs = path.resolve(projectPath, c.filePath || '');
+            const m = analyzers.importAnalyzer.getFileMetrics(abs, graph);
+            c.influence = m.importedByCount || 0;          // how much depends on this
+            c.exportCount = m.exportCount || 0;
+            c.orphanCount = m.unusedExportCount || 0;      // exports nobody imports
+            c.orphanShare = m.exportCount ? Number((m.unusedExportCount / m.exportCount).toFixed(2)) : 0;
+        }
+    }
+    for (const c of classes) {
+        const commits = ((c.gitMetrics || {}).commitCount) || 0;
+        // Churn x complexity: complexity only costs you where you keep returning.
+        c.hotspot = commits * (c.complexity || 0);
+    }
 
     // Attach top-level analysis sections (consumed by SwarmDesk floating panels)
     console.log('\n📊 Generating analysis summaries...');

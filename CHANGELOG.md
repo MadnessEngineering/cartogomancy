@@ -5,6 +5,30 @@ All notable changes to @madnessengineering/cartogomancy will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-09-16
+
+### Fixed
+- 📜 **Git metrics for submodule files** - `GitAnalyzer` resolved every path
+  against the parent repo, where a submodule is a gitlink with no history, so
+  submodule files reported zero commits. It now asks git which repo owns each
+  directory (cached per directory; handles nested submodules and monorepos
+  without parsing .gitmodules).
+  - Inventorium: SwarmDesk 0/111 → 109/111, Alloydesk 0/14 → 14/14.
+  - This changed the answer, not just the coverage: `SwarmDesk/swarmdesk.js`
+    is the codebase's largest hotspot (369 commits × 2094 complexity) and was
+    scoring zero.
+
+### Added
+- 🎯 **Per-class metrics for the code city** - derived from data already in the
+  document, but a viewer should not have to join three sections to ask what to
+  look at:
+  - `hotspot` — commitCount × complexity. Complexity only costs where you keep
+    coming back.
+  - `influence` / `exportCount` — how many places import this file.
+  - `orphanCount` / `orphanShare` — exports nobody imports. Surfaced, never
+    prescribed: dead code and deliberately parked code are indistinguishable to
+    a scanner.
+
 ## [0.6.0] - 2026-09-16
 
 ### Added
