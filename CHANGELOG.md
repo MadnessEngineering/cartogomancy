@@ -5,6 +5,25 @@ All notable changes to @madnessengineering/cartogomancy will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-29
+
+First npm release since 0.4.2: it also carries 0.5.0 through 0.7.0, which
+were never published.
+
+### Fixed
+- 🔑 **Logins saved before 0.4.1 crashed every command** - 0.4.1 renamed the
+  key the config store is encrypted with, so an older store decrypted to
+  garbage and the CLI threw a `SyntaxError` before doing anything. It now reads
+  such a store with the old key and rewrites it under the current one.
+- 🐍 **The published package had no Python pass** - `python_analyzer.py` was
+  missing from `files`, and the CLI skips the pass when the analyzer is absent,
+  so an npm install scanned Python repos as empty, with no error.
+- 📤 **Upload output** - every upload printed "Created", including a project
+  going from v2 to v3; it now prints `Created v1` or `New version vN`. A 413
+  always claimed a 10 MB maximum; it now reports the size sent, and whether the
+  API or a proxy in front of it refused it (nginx's 1 MB default was refusing
+  1.6 MB cities).
+
 ## [0.7.0] - 2026-09-16
 
 ### Fixed
